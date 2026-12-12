@@ -10,9 +10,25 @@ jobs:
   ping-cron:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Vercel Cron
+      - name: Trigger publish cron
+        env:
+          # Set the CRON_BASE_URL repository variable when the site moves off Vercel.
+          CRON_BASE_URL: ${{ vars.CRON_BASE_URL || 'https://runmania.vercel.app' }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl -X POST https://runmania.vercel.app/api/cron \
-          -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-          -H "Content-Type: application/json" \
-          --fail
+          status=$(curl -sS -o response.txt -w '%{http_code}' -X POST "$CRON_BASE_URL/api/cron" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Content-Type: application/json" || echo 000)
+          echo "HTTP $status"
+          head -c 500 response.txt 2>/dev/null || true
+          echo
+          if [ "$status" = "402" ]; then
+            # 402 means the hosting account is paused for billing. Nothing to publish
+            # until hosting is back, so warn instead of failing every hour.
+            echo "::warning::Hosting returned 402 (account paused). Skipping publish until the site is back."
+            exit 0
+          fi
+          if [ "${status:0:1}" != "2" ]; then
+            echo "::error::Publish cron failed with HTTP $status"
+            exit 1
+          fi
